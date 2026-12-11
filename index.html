@@ -43,6 +43,9 @@ button.alt{background:transparent;color:var(--accent);margin-top:8px}
 #dnState{font-weight:500;color:var(--muted);font-size:12px;margin-left:6px}
 .hint{font-size:12px;color:var(--muted);margin:8px 0 0}
 .mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+.hist{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
+.hist th,.hist td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+.hist button{width:auto;margin:0;padding:4px 10px;font-size:12px}
 dialog{width:min(420px,calc(100% - 32px));padding:20px;border:2px solid #d97706;border-radius:10px;background:var(--card);color:var(--fg)}
 dialog::backdrop{background:rgba(0,0,0,.55)}
 dialog h2{font-size:18px;margin:0 0 8px}
@@ -102,6 +105,12 @@ dialog p{margin:0}
     <div class="card">
       <div class="stage"><div class="slip" id="slip"></div></div>
       <p class="hint">The preview shows the slip photo for placement only. The PDF contains just the black text, and the left blank space is not shown here.</p>
+    </div>
+    <div class="card" style="margin-top:20px">
+      <h1>Recent prints</h1>
+      <p class="sub">The last 100 slips you downloaded or opened, saved in this browser only.</p>
+      <div class="stage" id="hist"></div>
+      <button id="histClr" type="button" class="alt" style="width:auto">Delete history</button>
     </div>
   </div>
 </div>
@@ -681,6 +690,46 @@ $("clr").addEventListener("click", () => {
   (dnOnChecked() ? $("dn500") : $("amount")).focus();
 });
 function dnOnChecked(){ return $("dnOn").checked; }
+// ---------- Recent prints ----------
+const HKEY = "sbiSlipHistory";
+function readHist(){ try { const h = JSON.parse(localStorage.getItem(HKEY)); return Array.isArray(h) ? h : []; } catch(e){ return []; } }
+function addHist(){
+  const dn = {}; [...DENOMS, "coins"].forEach(d => { dn[d] = $("dn"+d).value; });
+  const rec = { at:Date.now(), kind:kind.value, date:$("date").value || today(), amount:$("amount").value, dnOn:$("dnOn").checked, dn };
+  const h = readHist();
+  const key = r => JSON.stringify([r.kind, r.date, r.amount, r.dnOn, r.dn]);
+  if (h[0] && key(h[0]) === key(rec) && rec.at - h[0].at < 120000) h.shift(); // open then download counts once
+  h.unshift(rec);
+  try { localStorage.setItem(HKEY, JSON.stringify(h.slice(0,100))); } catch(e){}
+  showHist();
+}
+function showHist(){
+  const box = $("hist"), h = readHist(); box.textContent = "";
+  $("histClr").hidden = !h.length;
+  if (!h.length){ box.textContent = "Nothing yet."; return; }
+  const table = document.createElement("table"); table.className = "hist";
+  const row = (tag, cells) => { const tr = table.insertRow(); cells.forEach(c => { const td = document.createElement(tag); td.append(c); tr.appendChild(td); }); };
+  row("th", ["Printed on","Deposit type","Slip date","Amount",""]);
+  h.forEach(r => {
+    const b = document.createElement("button"); b.type = "button"; b.className = "alt"; b.textContent = "Use again";
+    b.addEventListener("click", () => {
+      kind.value = r.kind; $("date").value = r.date; $("dnOn").checked = r.dnOn;
+      [...DENOMS, "coins"].forEach(d => { $("dn"+d).value = r.dn[d] || ""; });
+      $("amount").value = r.amount; render(); window.scrollTo(0,0);
+    });
+    const amt = parseInt(String(r.amount).replace(/\D/g,""), 10) || 0;
+    row("td", [new Date(r.at).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short"}), r.kind,
+      r.date.split("-").reverse().join("-"), "₹" + new Intl.NumberFormat("en-IN").format(amt), b]);
+  });
+  box.appendChild(table);
+}
+$("histClr").addEventListener("click", () => {
+  if (!window.confirm("Delete all recent prints?")) return;
+  try { localStorage.removeItem(HKEY); } catch(e){}
+  showHist();
+});
+showHist();
+
 // ---------- Confirm unusual amounts ----------
 const LIMIT = 100000;
 let pending = null;
@@ -711,8 +760,8 @@ $("ask").addEventListener("keydown", e => {
   if (k === "enter" || k === "y" || k === "s"){ e.preventDefault(); if (!e.repeat) answer(true); }
   else if (k === "n"){ e.preventDefault(); answer(false); }
 });
-$("dl").addEventListener("click", () => confirmAmount(() => makePdf().save(fname())));
-$("op").addEventListener("click", () => confirmAmount(() => { window.open(makePdf().output("bloburl"), "_blank"); }));
+$("dl").addEventListener("click", () => confirmAmount(() => { makePdf().save(fname()); addHist(); }));
+$("op").addEventListener("click", () => confirmAmount(() => { window.open(makePdf().output("bloburl"), "_blank"); addHist(); }));
 
 ["kind","date","amount","dnOn","dn500","dn200","dn100","dn50","dn20","dn10","dn5","dncoins","ml","dx","dy","fs","pL","pM","pR"].forEach(id => { $(id).addEventListener("input", render); $(id).addEventListener("change", render); });
 window.addEventListener("resize", render);
