@@ -43,6 +43,10 @@ button.alt{background:transparent;color:var(--accent);margin-top:8px}
 #dnState{font-weight:500;color:var(--muted);font-size:12px;margin-left:6px}
 .hint{font-size:12px;color:var(--muted);margin:8px 0 0}
 .mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+dialog{width:min(420px,calc(100% - 32px));padding:20px;border:2px solid #d97706;border-radius:10px;background:var(--card);color:var(--fg)}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+dialog h2{font-size:18px;margin:0 0 8px}
+dialog p{margin:0}
 </style>
 </head>
 <body>
@@ -101,6 +105,13 @@ button.alt{background:transparent;color:var(--accent);margin-top:8px}
     </div>
   </div>
 </div>
+
+<dialog id="ask" aria-labelledby="askTitle">
+  <h2 id="askTitle"></h2>
+  <p id="askAmt"></p>
+  <button id="askYes" type="button">Yes, go (Enter or Y)</button>
+  <button id="askNo" type="button" class="alt">No, go back (Esc or N)</button>
+</dialog>
 
 <script>/** @license
  *
@@ -670,8 +681,38 @@ $("clr").addEventListener("click", () => {
   (dnOnChecked() ? $("dn500") : $("amount")).focus();
 });
 function dnOnChecked(){ return $("dnOn").checked; }
-$("dl").addEventListener("click", () => makePdf().save(fname()));
-$("op").addEventListener("click", () => { window.open(makePdf().output("bloburl"), "_blank"); });
+// ---------- Confirm unusual amounts ----------
+const LIMIT = 100000;
+let pending = null;
+function confirmAmount(go){
+  items(); // refreshes the amount when denomination is on
+  const amt = parseInt(String($("amount").value).replace(/\D/g,""), 10) || 0;
+  const shop = kind.value.indexOf("Shop") === 0;
+  const unusual = amt && (shop ? amt < LIMIT : amt > LIMIT);
+  if (!unusual) return go();
+  pending = go;
+  $("askTitle").textContent = "Are you sure " + (shop ? "Shop" : "Scheme") + " cash is " + (shop ? "below" : "above") + " 1 lakh?";
+  $("askAmt").textContent = "Amount: ₹" + new Intl.NumberFormat("en-IN").format(amt) + "/-";
+  $("ask").showModal();
+  $("askYes").focus();
+}
+function answer(yes){
+  const go = pending; pending = null;
+  $("ask").close();
+  if (yes && go) go();
+}
+$("askYes").addEventListener("click", () => answer(true));
+$("askNo").addEventListener("click", () => answer(false));
+$("ask").addEventListener("cancel", () => { pending = null; });
+$("ask").addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k === "enter" && e.target === $("askNo")) return;
+  if (k === "enter" || k === "y" || k === "s"){ e.preventDefault(); if (!e.repeat) answer(true); }
+  else if (k === "n"){ e.preventDefault(); answer(false); }
+});
+$("dl").addEventListener("click", () => confirmAmount(() => makePdf().save(fname())));
+$("op").addEventListener("click", () => confirmAmount(() => { window.open(makePdf().output("bloburl"), "_blank"); }));
 
 ["kind","date","amount","dnOn","dn500","dn200","dn100","dn50","dn20","dn10","dn5","dncoins","ml","dx","dy","fs","pL","pM","pR"].forEach(id => { $(id).addEventListener("input", render); $(id).addEventListener("change", render); });
 window.addEventListener("resize", render);
