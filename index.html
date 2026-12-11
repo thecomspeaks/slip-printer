@@ -110,6 +110,9 @@ dialog p{margin:0}
       <h1>Recent prints</h1>
       <p class="sub">The last 100 slips you downloaded or opened, saved in this browser only.</p>
       <div class="stage" id="hist"></div>
+      <button id="histOut" type="button" class="alt" style="width:auto">Export history</button>
+      <button id="histIn" type="button" class="alt" style="width:auto">Import history</button>
+      <input id="histFile" type="file" accept=".json" hidden>
       <button id="histClr" type="button" class="alt" style="width:auto">Delete history</button>
     </div>
   </div>
@@ -729,6 +732,32 @@ $("histClr").addEventListener("click", () => {
   showHist();
 });
 showHist();
+
+$("histOut").addEventListener("click", () => {
+  const h = readHist();
+  if (!h.length){ alert("No history to export yet."); return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(h)], { type:"application/json" }));
+  a.download = "SBI-slip-history-" + today() + ".json";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+$("histIn").addEventListener("click", () => $("histFile").click());
+$("histFile").addEventListener("change", async () => {
+  const f = $("histFile").files[0]; if (!f) return;
+  try {
+    const list = JSON.parse(await f.text());
+    const ok = r => r && Number.isFinite(r.at) && ACCOUNTS[r.kind] && typeof r.date === "string" && r.dn;
+    if (!Array.isArray(list) || !list.every(ok)) throw new Error("bad file");
+    const old = readHist(), seen = new Set(old.map(r => r.at));
+    const add = list.filter(r => !seen.has(r.at));
+    const all = old.concat(add).sort((a,b) => b.at - a.at).slice(0,100);
+    localStorage.setItem(HKEY, JSON.stringify(all));
+    showHist();
+    alert("Imported " + add.length + " new print(s).");
+  } catch(e){ alert("Could not read this file. Choose a file made with Export history."); }
+  $("histFile").value = "";
+});
 
 // ---------- Confirm unusual amounts ----------
 const LIMIT = 100000;
