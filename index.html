@@ -43,6 +43,15 @@ button.alt{background:transparent;color:var(--accent);margin-top:8px}
 #dnState{font-weight:500;color:var(--muted);font-size:12px;margin-left:6px}
 .hint{font-size:12px;color:var(--muted);margin:8px 0 0}
 .mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+:root.hol{--bg:#b71c1c;--card:#d32f2f;--fg:#fff;--muted:#ffd9d9;--line:#ef9a9a;--accent:#fff;--accent-fg:#b71c1c}
+.holiday{display:none;margin-bottom:14px;padding:12px 14px;border-radius:8px;background:#fff;color:#b71c1c;font-weight:700;align-items:center;justify-content:space-between;gap:10px}
+.holiday.on{display:flex}
+.holiday button{width:auto;margin:0;padding:5px 12px;font-size:13px;background:#b71c1c;color:#fff;border-color:#b71c1c}
+#hdlg{width:min(560px,calc(100% - 32px));max-height:85vh;overflow:auto}
+.hl{width:100%;border-collapse:collapse;font-size:13px}
+.hl td{padding:5px 6px;border-bottom:1px solid var(--line)}
+.hl tr.past{opacity:.45}
+.hl button{width:auto;margin:0;padding:3px 9px;font-size:12px}
 dialog{width:min(420px,calc(100% - 32px));padding:20px;border:2px solid #d97706;border-radius:10px;background:var(--card);color:var(--fg)}
 dialog::backdrop{background:rgba(0,0,0,.55)}
 dialog h2{font-size:18px;margin:0 0 8px}
@@ -56,6 +65,8 @@ dialog p{margin:0}
       <h1>SBI Pay-In Slip Printer</h1>
       <p class="sub">Slip is 28.4 × 10 cm. The PDF adds the blank space at left, so its page is wider than the slip.</p>
 
+      <button id="hlOpen" type="button" class="alt" style="width:auto;margin:0 0 12px;padding:6px 10px;font-size:13px">Bank holidays</button>
+
       <label for="kind">Deposit type</label>
       <select id="kind"></select>
 
@@ -64,6 +75,7 @@ dialog p{margin:0}
         <div><label for="amount">Amount (₹)</label><input id="amount" inputmode="numeric" placeholder="10000"></div>
       </div>
 
+      <label class="chk" for="ignHol"><input type="checkbox" id="ignHol"> Ignore bank holiday</label>
       <label class="sw" for="dnOn"><span>Denomination <span id="dnState">Off</span></span><input type="checkbox" id="dnOn"></label>
       <div id="dnBox" hidden>
         <div class="dn" id="dnGrid"></div>
@@ -99,12 +111,28 @@ dialog p{margin:0}
   </div>
 
   <div>
+    <div class="holiday" id="holBox" role="alert"></div>
     <div class="card">
       <div class="stage"><div class="slip" id="slip"></div></div>
       <p class="hint">The preview shows the slip photo for placement only. The PDF contains just the black text, and the left blank space is not shown here.</p>
     </div>
   </div>
 </div>
+
+<dialog id="hdlg">
+    <div>
+      <h2>Bank holidays</h2>
+      <p class="sub">Every Sunday is a holiday. Below are the 2nd and 4th Saturdays and festival days. Check them against the latest RBI or SBI list. Remove or add days as needed.</p>
+      <div class="row">
+        <div><label for="hlDate" style="margin-top:0">Date</label><input id="hlDate" type="date"></div>
+        <div><label for="hlName" style="margin-top:0">Name</label><input id="hlName" placeholder="e.g. Local holiday"></div>
+      </div>
+      <button id="hlAdd" type="button" class="alt">Add holiday</button>
+      <div class="stage" id="hlList" style="margin-top:12px"></div>
+      <button id="hlReset" type="button" class="alt" style="width:auto">Reset list</button>
+    </div>
+  <button id="hdClose" type="button" class="alt">Close</button>
+</dialog>
 
 <dialog id="ask" aria-labelledby="askTitle">
   <h2 id="askTitle"></h2>
@@ -650,6 +678,7 @@ function render(){
     }
   });
   save();
+  showHoliday();
 }
 
 // ---------- PDF ----------
@@ -681,6 +710,73 @@ $("clr").addEventListener("click", () => {
   (dnOnChecked() ? $("dn500") : $("amount")).focus();
 });
 function dnOnChecked(){ return $("dnOn").checked; }
+// ---------- Bank holidays ----------
+// Festival days (Tamil Nadu). Sundays and 2nd / 4th Saturdays are worked out automatically.
+const FESTIVALS = {
+"2026-12-25":"Christmas Day",
+"2027-01-01":"New Year's Day","2027-01-15":"Thiruvalluvar Day","2027-01-16":"Uzhavar Thirunal","2027-01-23":"Thaipoosam","2027-01-26":"Republic Day",
+"2027-03-10":"Idul Fitr","2027-03-26":"Good Friday","2027-04-08":"Telugu New Year","2027-04-14":"Tamil New Year","2027-04-19":"Mahavir Jayanti",
+"2027-05-01":"May Day","2027-05-17":"Bakrid / Eid al Adha","2027-06-15":"Muharram","2027-08-15":"Eid e Milad","2027-08-25":"Janmashtami",
+"2027-09-04":"Ganesh Chaturthi","2027-10-02":"Gandhi Jayanti","2027-10-09":"Maha Navami","2027-10-10":"Vijaya Dashami","2027-10-29":"Deepavali","2027-12-25":"Christmas Day"
+};
+const XKEY = "sbiSlipHolidays";
+function hState(){ try { const o = JSON.parse(localStorage.getItem(XKEY)); return { add:(o&&o.add)||{}, del:(o&&o.del)||[] }; } catch(e){ return {add:{},del:[]}; } }
+function hSave(o){ try { localStorage.setItem(XKEY, JSON.stringify(o)); } catch(e){} }
+function festivals(){ const o = hState(), all = Object.assign({}, FESTIVALS); o.del.forEach(k => delete all[k]); return Object.assign(all, o.add); }
+function holidayOn(iso){
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); if (!m) return "";
+  if (hState().del.includes(iso)) return "";
+  const dow = new Date(+m[1], +m[2]-1, +m[3]).getDay(), n = Math.ceil(+m[3]/7);
+  const f = festivals()[iso]; if (f) return f;
+  if (dow === 0) return "Sunday";
+  if (dow === 6 && n === 2) return "Second Saturday";
+  if (dow === 6 && n === 4) return "Fourth Saturday";
+  return "";
+}
+function showHoliday(){
+  const iso = $("date").value || today(), why = holidayOn(iso), on = !!why && !$("ignHol").checked;
+  document.documentElement.classList.toggle("hol", on);
+  const box = $("holBox"); box.classList.toggle("on", on); box.textContent = "";
+  if (on){
+    const t = document.createElement("span"); t.textContent = "Bank holiday: " + why;
+    const more = document.createElement("button"); more.type = "button"; more.textContent = "More";
+    more.addEventListener("click", openHol); box.append(t, more);
+  }
+}
+function openHol(){ showHolList(); $("hdlg").showModal(); }
+function showHolList(){
+  const box = $("hlList"); box.textContent = "";
+  const t = today(), all = {}, o = hState();
+  Object.entries(festivals()).forEach(([k,v]) => { if (k >= t) all[k] = v; });
+  for (let d = new Date(); d.getFullYear() < 2028; d.setDate(d.getDate()+1)){
+    if (d.getDay() !== 6) continue;
+    const k = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+    if (!all[k] && !o.del.includes(k)){ const w = holidayOn(k); if (w) all[k] = w; }
+  }
+  const table = document.createElement("table"); table.className = "hl";
+  Object.keys(all).sort().forEach(k => {
+    const tr = table.insertRow(), b = document.createElement("button");
+    b.type = "button"; b.className = "alt"; b.textContent = "Remove";
+    b.addEventListener("click", () => { const x = hState(); if (x.add[k]) delete x.add[k]; else if (!x.del.includes(k)) x.del.push(k); hSave(x); showHolList(); showHoliday(); });
+    tr.insertCell().textContent = k.split("-").reverse().join("-"); tr.insertCell().textContent = all[k]; tr.insertCell().appendChild(b);
+  });
+  box.appendChild(table);
+}
+$("hlAdd").addEventListener("click", () => {
+  const d = $("hlDate").value, n = $("hlName").value.trim();
+  if (!d || !n){ alert("Enter a date and a name."); return; }
+  const o = hState(); o.add[d] = n; o.del = o.del.filter(k => k !== d); hSave(o);
+  $("hlDate").value = ""; $("hlName").value = ""; showHolList(); showHoliday();
+});
+$("hlReset").addEventListener("click", () => {
+  if (!window.confirm("Go back to the original holiday list?")) return;
+  hSave({add:{},del:[]}); showHolList(); showHoliday();
+});
+$("ignHol").addEventListener("change", showHoliday);
+$("hlOpen").addEventListener("click", openHol);
+$("hdClose").addEventListener("click", () => $("hdlg").close());
+showHoliday();
+
 // ---------- Confirm unusual amounts ----------
 const LIMIT = 100000;
 let pending = null;
